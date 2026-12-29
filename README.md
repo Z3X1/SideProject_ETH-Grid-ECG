@@ -1,1 +1,1 @@
-# eth-grid-ecg
+# SideProject_ETH Grid ECG
