@@ -195,39 +195,58 @@ function block(x,cx,cy,s,side,fresh){const p=PAL[side];x.fillStyle=p[1];x.fillRe
 const AX=68;let yLo=0,yHi=0,vLo=0,vHi=0;
 function now(){return mode==='demo'?simT:mode==='live'?Date.now()+skew:(G?G.t:0)}
 let skew=0;
-function vis(t0){const a=win<=5?fine:coarse;let l=0,h=a.length;while(l<h){const m=l+h>>1;a[m][0]<t0?l=m+1:h=m}return a.slice(Math.max(0,l-1))}
-function path(x,pts,k,X,Y,xe){ // keep the high and low of each pixel column so long windows lose no spikes
-  x.beginPath();let col=-1,lo,hi,last,first=1;
-  for(const p of pts){const px=X(p[0]),v=p[k],c=Math.floor(px);
-    if(c!==col){if(col>=0&&(hi!==last||lo!==last)){x.lineTo(col+.5,Y(lo));x.lineTo(col+.5,Y(hi));x.lineTo(col+.5,Y(last))}
-      if(first){x.moveTo(px,Y(v));first=0}else{x.lineTo(px,Y(last));x.lineTo(px,Y(v))}col=c;lo=hi=last=v}
-    else{lo=Math.min(lo,v);hi=Math.max(hi,v);last=v}}
-  if(col>=0){x.lineTo(col+.5,Y(lo));x.lineTo(col+.5,Y(hi));x.lineTo(col+.5,Y(last));x.lineTo(xe,Y(last))}
+function from(a,t0){let l=0,h=a.length;while(l<h){const m=l+h>>1;a[m][0]<t0?l=m+1:h=m}return l}
+function vis(t0){if(win<=5||!fine.length)return(win<=5?fine:coarse).slice(Math.max(0,from(win<=5?fine:coarse,t0)-1));return coarse.slice(Math.max(0,from(coarse,t0)-1),from(coarse,fine[0][0])).concat(fine)}
+/* Smooth trace. The raw price is a step function; it is convolved with a triangular kernel through its
+   second integral, so the curve has no corners. The kernel narrows toward the head and never looks past it:
+   a new trade bends the line gradually instead of making it jump. Drawing only, fills use raw prices. */
+const EDGE=.26,SOFT=3.2;let nT=new Float64Array(16384),nP=new Float64Array(16384),n1=new Float64Array(16384),n2=new Float64Array(16384);
+function curve(pts,k,T,span,head){
+  const n=pts.length;if(n>nT.length){const z=n*2;nT=new Float64Array(z);nP=new Float64Array(z);n1=new Float64Array(z);n2=new Float64Array(z)}
+  const base=pts[n-1][k],o=pts[0][0];
+  for(let i=0;i<n;i++){const t=(pts[i][0]-o)/1e3;nT[i]=i?Math.max(nT[i-1],t):0;nP[i]=pts[i][k]-base;
+    if(i){const d=nT[i]-nT[i-1];n1[i]=n1[i-1]+nP[i-1]*d;n2[i]=n2[i-1]+n1[i-1]*d+nP[i-1]*d*d/2}else n1[0]=n2[0]=0}
+  const I=q=>{if(q<=0)return nP[0]*q*q/2;let l=0,h=n-1;while(l<h){const m=l+h+1>>1;nT[m]<=q?l=m:h=m-1}const d=q-nT[l];return n2[l]+n1[l]*d+nP[l]*d*d/2};
+  const W=Math.max(EDGE,SOFT*span/head/1e3),end=(T-o)/1e3,out=[],from=Math.max(0,head-(T-o)/span*head);
+  for(let u=head;;u-=1){if(u<from)u=from;const a=(head-u)/head*span/1e3,h=Math.min(W,EDGE+a*.7),c=end-a-Math.max(0,h-a);
+    out.push([u,base+(I(c+h)-2*I(c)+I(c-h))/(h*h)]);if(u<=from)break}
+  return out.reverse();
 }
-function draw(){
+function path(x,c,Y){x.beginPath();x.moveTo(c[0][0],Y(c[0][1]));for(let i=1;i<c.length-1;i++){const a=c[i],b=c[i+1];x.quadraticCurveTo(a[0],Y(a[1]),(a[0]+b[0])/2,Y((a[1]+b[1])/2))}const e=c[c.length-1];x.lineTo(e[0],Y(e[1]))}
+// critically damped follow, independent of frame rate
+const glide=(o,to,dt,time)=>{const w=2/time,e=Math.exp(-w*dt),d=o.v-to,q=(o.s+w*d)*dt;o.s=(o.s-w*q)*e;o.v=to+(d+q)*e;return o.v};
+const aLo={v:0,s:0},aHi={v:0,s:0},bLo={v:0,s:0},bHi={v:0,s:0};let lag=220,clk=null,lastT=0,lastF=0;
+// even clock from the frame timestamp, held slightly behind so late trades never rewrite the drawn line
+function frameTime(ts){
+  const n=now();if(mode!=='live'){clk=null;lastT=n;return n}
+  const off=n-ts;clk=clk===null||Math.abs(off-clk)>400?off:clk+(off-clk)*.02;lag+=(220-lag)*.002;
+  const t=ts+clk-lag;lastT=t<lastT&&lastT-t<4000?lastT:t;return lastT;
+}
+function draw(ft){
   requestAnimationFrame(draw);
   if(mode==='demo')demoStep();
   if(!G||!G.px)return;
-  const T=now(),span=win*6e4,t0=T-span,A=CV.c1,x=A.x,w=A.w,h=A.h;if(!w)return;
-  const axis=AX,head=w-axis-Math.min(70,w*.12),X=t=>head-(T-t)/span*head,pts=vis(t0);
+  const T=frameTime(ft),dt=Math.min(.1,Math.max(.001,(ft-lastF)/1e3)),span=win*6e4,t0=T-span,A=CV.c1,x=A.x,w=A.w,h=A.h;if(!w)return;
+  const axis=AX,head=w-axis-Math.min(70,w*.12),X=t=>Math.min(head,head-(T-t)/span*head),pts=vis(t0-span*.05);lastF=ft;
   if(!pts.length)return;
   /* Y axis: follows price smoothly, always showing at least 4 grids each way */
   const st=(G.c.hi-G.c.lo)/G.c.n;let lo=G.px-4*st,hi=G.px+4*st;
   for(const p of pts){if(p[1]<lo)lo=p[1];if(p[1]>hi)hi=p[1]}lo-=st;hi+=st*1.6;
-  if(!yHi||hi-lo>3*(yHi-yLo)||G.px<yLo||G.px>yHi){yLo=lo;yHi=hi}else{yLo+=(lo-yLo)*.08;yHi+=(hi-yHi)*.08}
+  if(!yHi||hi-lo>3*(yHi-yLo)){aLo.v=yLo=lo;aHi.v=yHi=hi;aLo.s=aHi.s=0}else{yLo=glide(aLo,lo,dt,.45);yHi=glide(aHi,hi,dt,.45)}
+  const line=curve(pts,1,T,span,head),dp=Math.min(3,devicePixelRatio||1);
   const Y=v=>h-(v-yLo)/(yHi-yLo)*h,gap=st/(yHi-yLo)*h,every=Math.max(1,Math.ceil(17/gap));
   x.clearRect(0,0,w,h);x.textBaseline='middle';x.lineWidth=1;
-  for(let i=0;i<=G.c.n;i++){const v=G.L[i];if(v<yLo||v>yHi)continue;const y=Math.round(Y(v))+.5,me=i===G.e;
+  for(let i=0;i<=G.c.n;i++){const v=G.L[i];if(v<yLo||v>yHi)continue;const y=Math.round(Y(v)*dp)/dp+.5/dp,me=i===G.e;
     x.strokeStyle=me?'#6b7268':i<G.e?'rgba(191,255,47,.2)':'rgba(255,69,174,.22)';x.setLineDash(me?[4,5]:[]);x.beginPath();x.moveTo(0,y);x.lineTo(w-axis,y);x.stroke();
-    if(i%every===0||(me&&every===1)){const ny=Y(G.px);if(Math.abs(y-ny)>15){x.fillStyle=me?'#979d94':i<G.e?'#9ccc33':'#e05aa2';x.font='500 13px '+FONT;x.textAlign='left';x.fillText(v.toFixed(2),w-axis+6,y)}}}
+    if(i%every===0||(me&&every===1)){const ny=Y(line[line.length-1][1]);if(Math.abs(y-ny)>15){x.fillStyle=me?'#979d94':i<G.e?'#9ccc33':'#e05aa2';x.font='500 13px '+FONT;x.textAlign='left';x.fillText(v.toFixed(2),w-axis+6,y)}}}
   x.setLineDash([]);
   /* Time ticks */
   const ts=[10,30,60,300,900][win<=1?0:win<=5?2:win<=15?3:4]*1e3*(win<=1&&w<500?2:1);x.fillStyle='#7c837a';x.font='400 13px '+FONT;x.textAlign='center';
   for(let t=Math.ceil(t0/ts)*ts;t<T;t+=ts){const u=X(t);if(u>24&&u<head-16)x.fillText(hm(t,win<=1),u,h-10)}
   /* ECG trace */
-  x.lineJoin='round';const hy=Y(G.px);
+  x.lineJoin='round';const hy=Y(line[line.length-1][1]);
   const g=x.createLinearGradient(0,0,head,0);g.addColorStop(0,'rgba(244,246,241,.12)');g.addColorStop(.35,'rgba(244,246,241,.75)');g.addColorStop(1,'#fff');
-  path(x,pts,1,X,Y,head);x.strokeStyle='rgba(191,255,47,.16)';x.lineWidth=7;x.stroke();x.strokeStyle=g;x.lineWidth=2;x.stroke();
+  path(x,line,Y);x.strokeStyle='rgba(191,255,47,.16)';x.lineWidth=7;x.stroke();x.strokeStyle=g;x.lineWidth=2;x.stroke();
   /* Fill blocks */
   const bs=win<=5?15:win<=15?9:6,pn=performance.now(),busy=new Map(pops.map(p=>[p.x,p]));
   for(const m of marks){const u=X(m.t);if(u<-20)continue;const p=busy.get(m);let off=0;
@@ -253,15 +272,17 @@ function draw(){
 
   /* Total PnL */
   const B=CV.c2,z=B.x,H2=B.h;z.clearRect(0,0,w,H2);const s=G.stat(T);let a=s.tot,b=s.tot;for(const p of pts){a=Math.min(a,p[2]);b=Math.max(b,p[2])}
-  const pad=Math.max(.01,(b-a)*.15);a-=pad;b+=pad;if(!vHi||s.tot<vLo||s.tot>vHi){vLo=a;vHi=b}else{vLo+=(a-vLo)*.08;vHi+=(b-vHi)*.08}
+  const pad=Math.max(.01,(b-a)*.15);a-=pad;b+=pad;if(!vHi||b-a>3*(vHi-vLo)){bLo.v=vLo=a;bHi.v=vHi=b;bLo.s=bHi.s=0}else{vLo=glide(bLo,a,dt,.45);vHi=glide(bHi,b,dt,.45)}
   const V=v=>H2-10-(v-vLo)/(vHi-vLo)*(H2-38);
-  path(z,pts,2,X,V,head);z.lineJoin='round';z.strokeStyle='#bfff2f';z.lineWidth=2;z.stroke();z.lineTo(head,H2);z.lineTo(X(pts[0][0]),H2);z.closePath();z.fillStyle='rgba(191,255,47,.13)';z.fill();
-  z.fillStyle='#bfff2f';z.beginPath();z.arc(head,V(s.tot),3.5,0,7);z.fill();
-  z.textBaseline='middle';z.textAlign='left';z.font='500 13px '+FONT;z.fillStyle='#979d94';z.fillText('Total PnL curve (USDT)',12,14);z.textAlign='left';z.fillStyle='#f4f6f1';z.font='700 14px '+FONT;z.fillText(sg(s.tot,3),w-axis+6,V(s.tot));
+  const pl=curve(pts,2,T,span,head),vh=V(pl[pl.length-1][1]);path(z,pl,V);z.lineJoin='round';z.strokeStyle='#bfff2f';z.lineWidth=2;z.stroke();z.lineTo(head,H2);z.lineTo(pl[0][0],H2);z.closePath();z.fillStyle='rgba(191,255,47,.13)';z.fill();
+  z.fillStyle='#bfff2f';z.beginPath();z.arc(head,vh,3.5,0,7);z.fill();
+  z.textBaseline='middle';z.textAlign='left';z.font='500 13px '+FONT;z.fillStyle='#979d94';z.fillText('Total PnL curve (USDT)',12,14);z.textAlign='left';z.fillStyle='#f4f6f1';z.font='700 14px '+FONT;z.fillText(sg(s.tot,3),w-axis+6,vh);
 }
 let beatAt=0;
 
 /* ---------- Numbers ---------- */
+function put(el,kids){const old=el.childNodes;if(old.length!==kids.length)return el.replaceChildren(...kids);kids.forEach((n,i)=>same(old[i],n))}
+function same(a,b){if(a.nodeType===3){if(a.data!==b.data)a.data=b.data;return}if(a.className!==b.className)a.className=b.className;const p=a.childNodes,q=[...b.childNodes];if(p.length!==q.length)return a.replaceChildren(...q);q.forEach((n,i)=>p[i].nodeType===n.nodeType&&p[i].nodeName===n.nodeName?same(p[i],n):p[i].replaceWith(n))}
 function td(c,t){const e=document.createElement('td');if(c)e.className=c;e.textContent=t;return e}
 function panel(){
   if(!G||!G.px||!dirty)return;dirty=0;const s=G.stat(now()),o=Object.entries;
@@ -269,16 +290,16 @@ function panel(){
   const K=[['Grid profit',sg(G.gp,4),sg(s.gpPct*100,2)+'%',G.gp],['Unpaired PnL',sg(s.un,4),sg(s.un/G.c.invest*100,2)+'%',s.un],['Grid / total APR',sg(s.apr*100,2)+'%',sg(s.aprT*100,2)+'%',s.apr],
     ['Day / all cycles',Math.round(s.daily)+' / '+fx(G.cyc,0),fx(s.fills,0)+' fills'],['Position (ETH)',fx(s.pos,3),s.pos?(s.pos>0?'Long':'Short')+' '+G.legs().length+' grids':'Flat',s.pos],['Avg entry price',s.avg?fx(s.avg,2):'—','Mark '+fx(G.mark,2)],
     ['Breakeven price',s.be?fx(s.be,1):'—',''],['Est. liq. price',fx(s.liq,2),''],['Bot equity',fx(s.asset,4),'incl. extra margin 101.54']];
-  $('k').replaceChildren(...K.map(([a,b,c,v])=>{const d=document.createElement('div'),t=document.createElement('dt'),e=document.createElement('dd'),m=document.createElement('small');t.textContent=a;e.textContent=b;if(v!==undefined)e.className=cl(v);m.textContent=c;e.append(m);d.append(t,e);return d}));
-  $('br').tBodies[0].replaceChildren(...[['Grid profit (net of 0.02% fee per side)',G.gp],['Floating PnL',s.flt],['Opening fees on held grids',s.fee],['Funding fees',G.fund],['Other (calibration)',G.resid],['Total PnL',s.tot]].map(([a,v])=>{const r=document.createElement('tr');r.append(td('',a),td(cl(v),sg(v,5)));return r}));
+  put($('k'),K.map(([a,b,c,v])=>{const d=document.createElement('div'),t=document.createElement('dt'),e=document.createElement('dd'),m=document.createElement('small');t.textContent=a;e.textContent=b;if(v!==undefined)e.className=cl(v);m.textContent=c;e.append(m);d.append(t,e);return d}));
+  put($('br').tBodies[0],[['Grid profit (net of 0.02% fee per side)',G.gp],['Floating PnL',s.flt],['Opening fees on held grids',s.fee],['Funding fees',G.fund],['Other (calibration)',G.resid],['Total PnL',s.tot]].map(([a,v])=>{const r=document.createElement('tr');r.append(td('',a),td(cl(v),sg(v,5)));return r}));
   const held=new Set(G.legs()),rows=[],R=innerWidth<900?6:9;
   for(let i=Math.min(G.c.n,G.e+R);i>=Math.max(0,G.e-R);i--){const r=document.createElement('tr'),me=i===G.e,p=G.per[i],h=held.has(i)&&G.e<=i;
     if(me)r.className='now';else if(hit[i])r.className='hit';
     // a long is shown on the level it was bought at, a short on the level it was sold at
     const leg=held.has(i)?Math.sign(s.pos)*G.c.qty*(G.mark-G.L[i]):null;
     r.append(td(me?'':i<G.e?'b':'s',fx(G.L[i],2)),td('d',me?'Empty':(i<G.e?'B ':'S ')+sg((G.L[i]/G.px-1)*100,2)+'%'),td(leg===null?'d':cl(leg),leg===null?'—':sg(leg,4)),td('',p?p[0]:'0'),td(p?'b':'d',p?sg(p[1],5):'—'));rows.push(r)}
-  $('lad').replaceChildren(...rows);hit={};
-  $('log').replaceChildren(...marks.slice(-12).reverse().map(m=>{const r=document.createElement('tr');r.append(td('d',hm(m.t,1)),td(m.side==='buy'?'b':'s',(m.side==='buy'?'B ':'S ')+m.amt.toFixed(4)),td(m.g?'':'d',m.g?'+'+m.g.toFixed(5):m.side==='buy'?'Waiting to sell':'Waiting to buy'));return r}));
+  put($('lad'),rows);hit={};
+  put($('log'),marks.slice(-12).reverse().map(m=>{const r=document.createElement('tr');r.append(td('d',hm(m.t,1)),td(m.side==='buy'?'b':'s',(m.side==='buy'?'B ':'S ')+m.amt.toFixed(4)),td(m.g?'':'d',m.g?'+'+m.g.toFixed(5):m.side==='buy'?'Waiting to sell':'Waiting to buy'));return r}));
 }
 setInterval(panel,250);
 
@@ -322,7 +343,7 @@ async function funding(){
 }
 function save(){if(mode==='live')try{localStorage.setItem(KEY,JSON.stringify(G.dump()))}catch(e){}}
 let ws,buf=null,wsN=0,seen=0,pollOn=0,gen=0,joining=0;
-function onTrade(r){const id=+r.tradeId,t=+r.ts;if(id<=seen||t<G.t-1500&&t<cutT)return;seen=id;if(t<cutT)return;lastTrade=Date.now();beatAt=performance.now();tick(+r.px,t,1)}
+function onTrade(r){const id=+r.tradeId,t=+r.ts;if(id<=seen||t<G.t-1500&&t<cutT)return;seen=id;if(t<cutT)return;lastTrade=Date.now();lag=Math.max(lag,Math.min(1600,now()-t+60));beatAt=performance.now();tick(+r.px,t,1)}
 let cutT=0;
 function connect(){
   const me=++gen;joining=0;buf=[];try{ws&&ws.close()}catch(e){}
