@@ -33,6 +33,7 @@ h1{font-size:17px;line-height:1.3;margin:0;font-weight:600}
 #c2{display:block;width:100%;height:120px;border-top:1px solid var(--line)}
 .ctl{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;padding:6px 0}
 .ctl div{display:flex;gap:2px}.ctl [hidden]{display:none}
+@media(max-width:640px){#win{flex:1 1 100%}#win button{flex:1 1 0;min-width:0;padding:0}#snd{margin-left:auto}}
 </style>
 <main>
 <header>
@@ -54,8 +55,16 @@ h1{font-size:17px;line-height:1.3;margin:0;font-weight:600}
 .k{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 12px;margin:14px 0 0}
 .k dt{font-size:14px;color:var(--dim);line-height:1.3}.k dd{margin:2px 0 0;font-size:20px;line-height:1.25;font-weight:600}
 .k small{display:block;font-size:14px;font-weight:400}
-@media(min-width:820px){.k{grid-template-columns:repeat(6,minmax(0,1fr))}}
+#al{margin:10px -16px 0;border-block:1px solid var(--line);background:#000;padding-top:12px}#al header{padding:0 16px;align-items:baseline}#al h2{margin:0}#alr{font-size:15px;text-align:right}
+#c3{display:block;width:100%;height:230px;touch-action:pan-y;cursor:crosshair}
+.k.q{grid-template-columns:repeat(2,minmax(0,1fr));margin:0;padding:14px 16px 16px;border-top:1px solid var(--line)}
+@media(min-width:820px){.k.q{grid-template-columns:repeat(4,minmax(0,1fr))}.k{grid-template-columns:repeat(6,minmax(0,1fr))}}
 </style>
+<section id="al" aria-label="All-time return">
+  <header><h2>All-time return</h2><span id="alr" class="d">—</span></header>
+  <canvas id="c3" role="img" aria-label="All-time return curve since the bot started"></canvas>
+  <dl class="k q" id="as"></dl>
+</section>
 <dl class="k" id="k"></dl>
 
 <style>
@@ -73,13 +82,13 @@ tr.now td{background:#1c211a;color:var(--dim)}tr.hit td{animation:hit 1.2s}
 <div class="two">
 <section><h2>Profit and PnL per grid</h2>
 <table><thead><tr><th>Price</th><th>Order</th><th>Open PnL</th><th>Cycles</th><th>Profit</th></tr></thead><tbody id="lad"></tbody></table>
-<p class="note">Cycles and profit are counted from 12/29 15:24. Earlier results exist only as totals, because the OKX screenshot has no per-grid data.</p></section>
+<p class="note">Cycles and profit are counted from the last calibration, 01/01 13:14. Earlier results exist only as totals, because the OKX screenshot has no per-grid data.</p></section>
 <section><h2>PnL breakdown</h2>
 <table id="br"><tbody></tbody></table>
 <h2>Fills</h2>
 <table><thead><tr><th>Time</th><th>Amount (USDT)</th><th>Grid profit</th></tr></thead><tbody id="log"></tbody></table></section>
 </div>
-<p class="note">This is a virtual engine. It places no orders and never reads your account. It fills a grid when an OKX trade touches the line and values open positions at the mark price, so it can differ from your real orders by a few fills because of queue position.</p>
+<p class="note">This is a virtual engine. It places no orders and never reads your account. It fills a grid when an OKX trade touches the line and values open positions at the mark price, so it can differ from your real orders by a few fills because of queue position. After time offline it replays OKX candles and adds the average number of cycles that candles miss. Earn interest is estimated, and the all-time curve before 01/01 13:14 is rebuilt from 1m candles and pinned to your two OKX screenshots.</p>
 <button id="rst">Clear local progress and restart from the screenshot</button>
 </main>
 
@@ -87,9 +96,14 @@ tr.now td{background:#1c211a;color:var(--dim)}tr.hit td{animation:hit 1.2s}
 /*ENGINE*/
 // OKX neutral arithmetic futures grid. empty = the level with no order; all buys sit below it, all sells above.
 const CFG={lo:1412.1,hi:1725.9,n:200,qty:.003,maker:.0002,taker:.0005,mmr:.004,lev:10,invest:100,extra:101.54275325,
-  start:Date.parse('2026-12-24T17:37:43Z'),startPx:1582.56};
-// OKX screenshot of 12/29 15:24
-const SNAP={t:Date.parse('2026-12-29T07:24:20Z'),e:100,cyc:1658,gp:4.711,fund:-.01201,resid:-.0147};
+  start:Date.parse('2026-12-24T17:37:43Z'),startPx:1582.56,
+  // Earn interest is part of OKX total PnL: actual 0.0533 at the snapshot, then an estimate at the average hourly rate so far
+  earn:{t:Date.parse('2027-01-01T05:14:20Z'),v:.0533,rate:.000299}};
+// OKX screenshots. SNAP is the newest and the live engine starts from it; ANCH pins the all-time curve to every one of them.
+const SNAP={t:Date.parse('2027-01-01T05:14:20Z'),e:115,cyc:2897,gp:8.1852,fund:-.00739,resid:-.0497,px:1592.34};
+const ANCH=[{t:CFG.start,cyc:0,gp:0,fund:0},{t:Date.parse('2026-12-29T07:24:20Z'),cyc:1658,gp:4.711,fund:-.01201},SNAP];
+// candles hide quick back-and-forth moves: real cycles / simulated cycles, measured against the screenshots
+const MISS={'1s':1658/1617,'1m':1658/1486};
 const H8=288e5;
 class Grid{
   constructor(c,s){
@@ -97,7 +111,7 @@ class Grid{
     const lo=Math.round(c.lo*100),hi=Math.round(c.hi*100);
     for(let i=0;i<=c.n;i++)this.L.push(Math.floor(((lo*c.n+(hi-lo)*i)*2+c.n)/(2*c.n))/100); // round half up to 0.01
     this.e0=this.L.findIndex(p=>p>=c.startPx);
-    this.per={};this.pend=[];Object.assign(this,s);
+    this.per={};this.pend=[];this.frac=0;Object.assign(this,s);
     this.px=this.mark=s.px||0;
   }
   profit(i){const c=this.c,a=this.L[i],b=this.L[i+1];return c.qty*(b-a)-c.qty*(a+b)*c.maker}
@@ -116,25 +130,28 @@ class Grid{
     if(iv>=0){g=this.profit(iv);this.gp+=g;this.cyc++;const p=this.per[iv]||(this.per[iv]=[0,0]);p[0]++;p[1]+=g}
     return{side,lv,iv,t,px:this.L[lv],amt:this.L[lv]*this.c.qty,g};
   }
+  // add the cycles that candles of this size miss, spread evenly over the ones they show
+  missed(fills,k){for(const f of fills)if(f.g){this.frac+=k-1;if(this.frac>=1){this.frac--;this.cyc++;this.gp+=f.g}}}
+  earn(t){const c=this.c,e=c.earn;return t<=c.start?0:t<e.t?e.v*(t-c.start)/(e.t-c.start):e.v+e.rate*(t-e.t)/36e5}
   pos(){return(this.e0-this.e)*this.c.qty}
   legs(){const r=[];for(let i=this.e;i<this.e0;i++)r.push(i);for(let i=this.e0+1;i<=this.e;i++)r.push(i);return r}
   fund1(T,rate){const i=this.pend.findIndex(p=>p.T===T);if(i<0)return;const p=this.pend[i];this.fund-=p.pos*p.mark*rate;this.pend.splice(i,1)}
   // OKX definition: total PnL = grid profit + unpaired PnL (floating PnL, opening fees, funding, other difference)
   stat(now){
     const c=this.c,l=this.legs(),pos=this.pos(),sum=l.reduce((a,i)=>a+this.L[i],0),avg=l.length?sum/l.length:0;
-    const flt=l.length?pos*(this.mark-avg):0,fee=-sum*c.qty*c.maker,un=flt+fee+this.fund+this.resid,tot=this.gp+un;
+    const flt=l.length?pos*(this.mark-avg):0,fee=-sum*c.qty*c.maker,earn=this.earn(now),un=flt+fee+this.fund+earn+this.resid,tot=this.gp+un;
     const hrs=Math.max(1,Math.ceil((now-c.start)/36e5)),ann=8760/hrs; // OKX annualizes on hours rounded up
     const be=l.length?avg-(tot-flt)/pos:0;
-    return{pos,avg,flt,fee,un,tot,be,gpPct:this.gp/c.invest,totPct:tot/c.invest,apr:this.gp/c.invest*ann,aprT:tot/c.invest*ann,
+    return{pos,avg,flt,fee,earn,un,tot,be,gpPct:this.gp/c.invest,totPct:tot/c.invest,apr:this.gp/c.invest*ann,aprT:tot/c.invest*ann,
       daily:this.cyc/(hrs/24),fills:this.cyc*2+l.length,asset:c.invest+c.extra+tot,liq:this.liq(tot-flt)};
   }
   // Est. liquidation price: with every order on one side filled, equity = maintenance margin + liquidation fee
   liq(real){
     const c=this.c,E=c.invest+c.extra+real,m=c.mmr+c.taker,f=(a,b,s)=>{let q=0,v=0;for(let i=a;i<=b;i++){q+=c.qty;v+=c.qty*this.L[i]}
       const held=this.legs().reduce((x,i)=>x+this.L[i]*c.qty,0);const eq=E-(v-(Math.sign(this.pos())===s?held:0))*c.maker;return s>0?(v-eq)/(q*(1-m)):(v+eq)/(q*(1+m))};
-    const d=f(0,this.e0-1,1),u=f(this.e0+1,c.n,-1),p=this.px;return p-d<=u-p?d:u;
+    const d=f(0,this.e0-1,1),u=f(this.e0+1,c.n,-1),p=this.px,o=this.pos();return o>0||(!o&&p-d<=u-p)?d:u; // the side of the open position
   }
-  dump(){const{e,cyc,gp,fund,resid,t,per,pend,px}=this;return{e,cyc,gp,fund,resid,t,per,pend,px}}
+  dump(){const{e,cyc,gp,fund,resid,t,per,pend,px,frac}=this;return{e,cyc,gp,fund,resid,t,per,pend,px,frac}}
 }
 /*END*/
 </script>
@@ -144,8 +161,8 @@ const $=i=>document.getElementById(i);
 const fx=(v,n)=>(v<0?'-':'')+Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:n,maximumFractionDigits:n});
 const sg=(v,n)=>(v>0?'+':'')+fx(v,n),cl=v=>v>0?'b':v<0?'s':'';
 const hm=(t,s)=>new Date(t).toLocaleTimeString('en-GB',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',second:s?'2-digit':undefined});
-const KEY='eth-grid-v1',KEEP=65*6e4,calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
-let G,mode='boot',win=5,speed=20,fine=[],coarse=[],marks=[],pops=[],simT=0,simAt=0,lastTrade=0,dirty=1,sound=0,ac,hit={};
+const KEY='eth-grid-v2',HKEY='eth-grid-hist-v2',KEEP=65*6e4,KEEPM=4.2*36e5,calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+let G,mode='boot',win=5,speed=20,fine=[],coarse=[],long=[],marks=[],pops=[],simT=0,simAt=0,lastTrade=0,dirty=1,sound=0,ac,hit={};
 
 /* ---------- Status bar ---------- */
 function status(c,t){$('st').className=c;$('stt').textContent=t}
@@ -159,6 +176,7 @@ function tick(px,t,live){
   if(!lf||t-lf[0]>=50||f.length)fine.push(p);else{lf[1]=px;lf[2]=v}
   const lc=coarse[coarse.length-1];
   if(!lc||t-lc[0]>=1000||f.length)coarse.push(p);
+  const ll=long[long.length-1];if(!ll||Math.floor(t/6e4)>Math.floor(ll[0]/6e4))long.push(p);
   for(const x of f){marks.push(x);if(live)pop(x)}
   if(f.length||live)dirty=1;
   return f;
@@ -166,7 +184,7 @@ function tick(px,t,live){
 function trim(now){
   const cut=(a,k)=>{let i=0;while(i<a.length&&(a[i].t||a[i][0])<now-k)i++;if(i>200)a.splice(0,i-1)};
   cut(fine,7*6e4);cut(coarse,KEEP);
-  while(marks.length&&marks[0].t<now-KEEP&&marks.length>40)marks.shift();
+  while(marks.length&&marks[0].t<now-KEEPM&&marks.length>40)marks.shift();
 }
 function pop(x){
   const now=performance.now(),busy=pops.filter(p=>now-p.at<900).length;
@@ -182,7 +200,7 @@ function blip(x,k){
 
 /* ---------- Drawing ---------- */
 const CV={};
-for(const id of['c1','c2']){const c=$(id),o=CV[id]={c,x:c.getContext('2d'),w:0,h:0};
+for(const id of['c1','c2','c3']){const c=$(id),o=CV[id]={c,x:c.getContext('2d'),w:0,h:0};
   const ro=new ResizeObserver(()=>{const d=Math.min(3,devicePixelRatio||1);o.w=c.clientWidth;o.h=c.clientHeight;c.width=o.w*d;c.height=o.h*d;o.x.setTransform(d,0,0,d,0,0)});ro.observe(c)}
 const FONT='"Saira Semi Condensed",-apple-system,"PingFang TC",sans-serif';
 // Original pixel mushroom, 12x11: 1 cap 2 cap shade 3 stripe 4 stem 5 stem shade
@@ -197,6 +215,21 @@ function now(){return mode==='demo'?simT:mode==='live'?Date.now()+skew:(G?G.t:0)
 let skew=0;
 function from(a,t0){let l=0,h=a.length;while(l<h){const m=l+h>>1;a[m][0]<t0?l=m+1:h=m}return l}
 function vis(t0){if(win<=5||!fine.length)return(win<=5?fine:coarse).slice(Math.max(0,from(win<=5?fine:coarse,t0)-1));return coarse.slice(Math.max(0,from(coarse,t0)-1),from(coarse,fine[0][0])).concat(fine)}
+/* Windows over 1h: one point per minute since the bot started, thinned to about 4 per pixel column, plus the raw last minute */
+const spanOf=(v,T)=>v<=60?v*6e4:Math.min(v*6e4,Math.max(3e5,T-(long.length?long[0][0]:T)));
+const LC={};
+function longPts(id,t0,span){
+  if(!long.length)return fine;
+  const b=Math.max(6e4,span/1200),i0=Math.max(0,from(long,t0)-1),L=long[long.length-1][0],key=[long.length,long[0][0],L,Math.round(Math.log(b)*50),Math.floor(t0/b)].join();
+  let c=LC[id];if(!c||c.key!==key){const a=[];for(let i=i0;i<long.length;i++)if(i===i0||i===long.length-1||Math.floor(long[i][0]/b)!==Math.floor(long[i+1][0]/b))a.push(long[i]);c=LC[id]={key,a}}
+  return c.a.concat(fine.slice(from(fine,L+1)));
+}
+const DAY=864e5,TZ=8*36e5,STEPS=[6e4,3e5,9e5,18e5,36e5,72e5,144e5,216e5,432e5,DAY,2*DAY,5*DAY,7*DAY,14*DAY,30*DAY,90*DAY,180*DAY,365*DAY];
+const md=t=>new Date(t).toLocaleDateString('en-US',{timeZone:'Asia/Taipei',month:'2-digit',day:'2-digit'});
+function timeTicks(x,t0,T,X,head,y,gap=58){
+  const ts=STEPS.find(v=>v/(T-t0)*head>=gap)||STEPS[STEPS.length-1];x.fillStyle='#7c837a';x.font='400 13px '+FONT;x.textAlign='center';
+  for(let t=Math.ceil((t0+TZ)/ts)*ts-TZ;t<T;t+=ts){const u=X(t);if(u>20&&u<head-16)x.fillText((t+TZ)%DAY?hm(t):md(t),u,y)}
+}
 /* Smooth trace. The raw price is a step function; it is convolved with a triangular kernel through its
    second integral, so the curve has no corners. The kernel narrows toward the head and never looks past it:
    a new trade bends the line gradually instead of making it jump. Drawing only, fills use raw prices. */
@@ -226,8 +259,8 @@ function draw(ft){
   requestAnimationFrame(draw);
   if(mode==='demo')demoStep();
   if(!G||!G.px)return;
-  const T=frameTime(ft),dt=Math.min(.1,Math.max(.001,(ft-lastF)/1e3)),span=win*6e4,t0=T-span,A=CV.c1,x=A.x,w=A.w,h=A.h;if(!w)return;
-  const axis=AX,head=w-axis-Math.min(70,w*.12),X=t=>Math.min(head,head-(T-t)/span*head),pts=vis(t0-span*.05);lastF=ft;
+  const T=frameTime(ft),dt=Math.min(.1,Math.max(.001,(ft-lastF)/1e3)),span=spanOf(win,T),t0=T-span,A=CV.c1,x=A.x,w=A.w,h=A.h;if(!w)return;
+  const axis=AX,head=w-axis-Math.min(70,w*.12),X=t=>Math.min(head,head-(T-t)/span*head),pts=win>60?longPts('c1',t0-span*.05,span):vis(t0-span*.05);lastF=ft;
   if(!pts.length)return;
   /* Y axis: follows price smoothly, always showing at least 4 grids each way */
   const st=(G.c.hi-G.c.lo)/G.c.n;let lo=G.px-4*st,hi=G.px+4*st;
@@ -236,20 +269,20 @@ function draw(ft){
   const line=curve(pts,1,T,span,head),dp=Math.min(3,devicePixelRatio||1);
   const Y=v=>h-(v-yLo)/(yHi-yLo)*h,gap=st/(yHi-yLo)*h,every=Math.max(1,Math.ceil(17/gap));
   x.clearRect(0,0,w,h);x.textBaseline='middle';x.lineWidth=1;
-  for(let i=0;i<=G.c.n;i++){const v=G.L[i];if(v<yLo||v>yHi)continue;const y=Math.round(Y(v)*dp)/dp+.5/dp,me=i===G.e;
+  for(let i=0;i<=G.c.n;i++){const v=G.L[i];if(v<yLo||v>yHi)continue;const y=Math.round(Y(v)*dp)/dp+.5/dp,me=i===G.e;if(gap<6&&i%every&&!me)continue;
     x.strokeStyle=me?'#6b7268':i<G.e?'rgba(191,255,47,.2)':'rgba(255,69,174,.22)';x.setLineDash(me?[4,5]:[]);x.beginPath();x.moveTo(0,y);x.lineTo(w-axis,y);x.stroke();
     if(i%every===0||(me&&every===1)){const ny=Y(line[line.length-1][1]);if(Math.abs(y-ny)>15){x.fillStyle=me?'#979d94':i<G.e?'#9ccc33':'#e05aa2';x.font='500 13px '+FONT;x.textAlign='left';x.fillText(v.toFixed(2),w-axis+6,y)}}}
   x.setLineDash([]);
   /* Time ticks */
-  const ts=[10,30,60,300,900][win<=1?0:win<=5?2:win<=15?3:4]*1e3*(win<=1&&w<500?2:1);x.fillStyle='#7c837a';x.font='400 13px '+FONT;x.textAlign='center';
-  for(let t=Math.ceil(t0/ts)*ts;t<T;t+=ts){const u=X(t);if(u>24&&u<head-16)x.fillText(hm(t,win<=1),u,h-10)}
+  if(win>60)timeTicks(x,t0,T,X,head,h-10);else{const ts=[10,30,60,300,900][win<=1?0:win<=5?2:win<=15?3:4]*1e3*(win<=1&&w<500?2:1);x.fillStyle='#7c837a';x.font='400 13px '+FONT;x.textAlign='center';
+  for(let t=Math.ceil(t0/ts)*ts;t<T;t+=ts){const u=X(t);if(u>24&&u<head-16)x.fillText(hm(t,win<=1),u,h-10)}}
   /* ECG trace */
   x.lineJoin='round';const hy=Y(line[line.length-1][1]);
   const g=x.createLinearGradient(0,0,head,0);g.addColorStop(0,'rgba(244,246,241,.12)');g.addColorStop(.35,'rgba(244,246,241,.75)');g.addColorStop(1,'#fff');
   path(x,line,Y);x.strokeStyle='rgba(191,255,47,.16)';x.lineWidth=7;x.stroke();x.strokeStyle=g;x.lineWidth=2;x.stroke();
   /* Fill blocks */
-  const bs=win<=5?15:win<=15?9:6,pn=performance.now(),busy=new Map(pops.map(p=>[p.x,p]));
-  for(const m of marks){const u=X(m.t);if(u<-20)continue;const p=busy.get(m);let off=0;
+  const bs=win<=5?15:win<=15?9:win<=60?6:5,pn=performance.now(),busy=new Map(pops.map(p=>[p.x,p]));
+  for(const m of marks){const u=X(m.t);if(u<-20)continue;const p=busy.get(m);if(win>240&&!p)continue;let off=0;
     if(p&&!calm){const a=(pn-p.at)/260;if(a>0&&a<1)off=-Math.sin(a*Math.PI)*9}block(x,u,Y(m.px)+off,p?17:bs,m.side)}
   /* Mushroom pops */
   pops=pops.filter(p=>pn-p.at<3400);
@@ -277,6 +310,31 @@ function draw(ft){
   const pl=curve(pts,2,T,span,head),vh=V(pl[pl.length-1][1]);path(z,pl,V);z.lineJoin='round';z.strokeStyle='#bfff2f';z.lineWidth=2;z.stroke();z.lineTo(head,H2);z.lineTo(pl[0][0],H2);z.closePath();z.fillStyle='rgba(191,255,47,.13)';z.fill();
   z.fillStyle='#bfff2f';z.beginPath();z.arc(head,vh,3.5,0,7);z.fill();
   z.textBaseline='middle';z.textAlign='left';z.font='500 13px '+FONT;z.fillStyle='#979d94';z.fillText('Total PnL curve (USDT)',12,14);z.textAlign='left';z.fillStyle='#f4f6f1';z.font='700 14px '+FONT;z.fillText(sg(s.tot,3),w-axis+6,vh);
+  dt3+=dt;if(seen3&&(scrub!==null||++f3%3===0)){drawAll(T,Math.min(.1,dt3),s);dt3=0}
+}
+/* All-time return, in % of the amount invested */
+let seen3=1,scrub=null,f3=0,dt3=0;const rLo={v:0,s:0},rHi={v:0,s:0};let r0=0,r1=0;
+new IntersectionObserver(e=>{seen3=e[e.length-1].isIntersecting}).observe($('c3'));
+function drawAll(T,dt,s){
+  const C=CV.c3,x=C.x,w=C.w,h=C.h;if(!w||!long.length)return;
+  const span=spanOf(1/0,T),t0=T-span,head=w-AX-18,X=t=>head-(T-t)/span*head,pts=longPts('c3',t0,span),inv=100/G.c.invest;
+  let a=Math.min(0,s.tot),b=Math.max(0,s.tot);for(const p of pts){if(p[2]<a)a=p[2];if(p[2]>b)b=p[2]}a*=inv;b*=inv;const pad=Math.max(.05,(b-a)*.08);a-=pad;b+=pad;
+  if(!r1||b-a>3*(r1-r0)||r1-r0>3*(b-a)){rLo.v=r0=a;rHi.v=r1=b;rLo.s=rHi.s=0}else{r0=glide(rLo,a,dt,.45);r1=glide(rHi,b,dt,.45)}
+  const Y=v=>10+(r1-v)/(r1-r0)*(h-42),line=curve(pts,2,T,span,head).map(p=>[p[0],p[1]*inv]),end=line[line.length-1],z=Y(0),hy=Y(end[1]);
+  x.clearRect(0,0,w,h);x.textBaseline='middle';x.lineWidth=1;
+  const raw=(r1-r0)/4,m=10**Math.floor(Math.log10(raw)),q=[1,2,2.5,5,10].find(k=>k*m>=raw)*m,dg=q>=1&&q%1===0?0:q>=.1&&Math.abs(q*10%1)<1e-6?1:2;
+  for(let v=Math.ceil(r0/q)*q;v<r1;v+=q){const y=Y(v);if(Math.abs(v)<q/2)v=0;x.strokeStyle=v?'#1d211d':'#6b7268';x.setLineDash(v?[]:[4,5]);x.beginPath();x.moveTo(0,y);x.lineTo(w-AX,y);x.stroke();
+    if(Math.abs(y-hy)>15){x.fillStyle='#979d94';x.font='500 13px '+FONT;x.textAlign='left';x.fillText((v>0?'+':'')+v.toFixed(dg)+'%',w-AX+6,y)}}
+  x.setLineDash([]);timeTicks(x,t0,T,X,head,h-11);
+  path(x,line,Y);x.lineJoin='round';x.strokeStyle='rgba(191,255,47,.16)';x.lineWidth=7;x.stroke();x.strokeStyle='#bfff2f';x.lineWidth=2;x.stroke();
+  x.lineTo(end[0],z);x.lineTo(line[0][0],z);x.closePath();x.fillStyle='rgba(191,255,47,.13)';x.fill();
+  const beat=calm?0:Math.max(0,1-(performance.now()-beatAt)/500);x.fillStyle='rgba(191,255,47,'+(.18+.3*beat)+')';x.beginPath();x.arc(head,hy,7+beat*9,0,7);x.fill();x.fillStyle='#fff';x.beginPath();x.arc(head,hy,3.5,0,7);x.fill();
+  x.fillStyle='#bfff2f';x.fillRect(w-AX+1,hy-12,AX-1,24);x.fillStyle='#050605';x.font='700 15px '+FONT;x.textAlign='left';x.fillText(sg(s.tot*inv,2)+'%',w-AX+6,hy+1);
+  let txt=hist===1?'Loading full history '+Math.round(histP*100)+'%':mode==='demo'?'Demo data':'Since '+md(long[0][0])+' '+hm(long[0][0]);
+  if(scrub!==null){const u=Math.max(line[0][0],Math.min(head,scrub)),t=T-(head-u)/head*span,p=long[Math.max(0,Math.min(long.length-1,from(long,t+1)-1))],l=line[Math.max(0,Math.min(line.length-1,line.length-1-Math.round(head-u)))];
+    x.strokeStyle='#979d94';x.lineWidth=1;x.beginPath();x.moveTo(u,0);x.lineTo(u,h-24);x.stroke();x.fillStyle='#fff';x.beginPath();x.arc(u,Y(l[1]),4,0,7);x.fill();
+    txt=md(p[0])+' '+hm(p[0])+' · '+sg(p[2]*inv,2)+'% · ETH '+fx(p[1],2)}
+  if($('alr').textContent!==txt)$('alr').textContent=txt;
 }
 let beatAt=0;
 
@@ -291,7 +349,7 @@ function panel(){
     ['Day / all cycles',Math.round(s.daily)+' / '+fx(G.cyc,0),fx(s.fills,0)+' fills'],['Position (ETH)',fx(s.pos,3),s.pos?(s.pos>0?'Long':'Short')+' '+G.legs().length+' grids':'Flat',s.pos],['Avg entry price',s.avg?fx(s.avg,2):'—','Mark '+fx(G.mark,2)],
     ['Breakeven price',s.be?fx(s.be,1):'—',''],['Est. liq. price',fx(s.liq,2),''],['Bot equity',fx(s.asset,4),'incl. extra margin 101.54']];
   put($('k'),K.map(([a,b,c,v])=>{const d=document.createElement('div'),t=document.createElement('dt'),e=document.createElement('dd'),m=document.createElement('small');t.textContent=a;e.textContent=b;if(v!==undefined)e.className=cl(v);m.textContent=c;e.append(m);d.append(t,e);return d}));
-  put($('br').tBodies[0],[['Grid profit (net of 0.02% fee per side)',G.gp],['Floating PnL',s.flt],['Opening fees on held grids',s.fee],['Funding fees',G.fund],['Other (calibration)',G.resid],['Total PnL',s.tot]].map(([a,v])=>{const r=document.createElement('tr');r.append(td('',a),td(cl(v),sg(v,5)));return r}));
+  put($('br').tBodies[0],[['Grid profit (net of 0.02% fee per side)',G.gp],['Floating PnL',s.flt],['Opening fees on held grids',s.fee],['Funding fees',G.fund],['Earn interest (estimated)',s.earn],['Other (calibration)',G.resid],['Total PnL',s.tot]].map(([a,v])=>{const r=document.createElement('tr');r.append(td('',a),td(cl(v),sg(v,5)));return r}));
   const held=new Set(G.legs()),rows=[],R=innerWidth<900?6:9;
   for(let i=Math.min(G.c.n,G.e+R);i>=Math.max(0,G.e-R);i--){const r=document.createElement('tr'),me=i===G.e,p=G.per[i],h=held.has(i)&&G.e<=i;
     if(me)r.className='now';else if(hit[i])r.className='hit';
@@ -302,6 +360,14 @@ function panel(){
   put($('log'),marks.slice(-12).reverse().map(m=>{const r=document.createElement('tr');r.append(td('d',hm(m.t,1)),td(m.side==='buy'?'b':'s',(m.side==='buy'?'B ':'S ')+m.amt.toFixed(4)),td(m.g?'':'d',m.g?'+'+m.g.toFixed(5):m.side==='buy'?'Waiting to sell':'Waiting to buy'));return r}));
 }
 setInterval(panel,250);
+function summary(){
+  if(!G||!G.px||!long.length)return;const T=now(),s=G.stat(T),inv=100/G.c.invest,full=long[0][0]<=CFG.start+6e4;
+  const m0=Math.floor((T+TZ)/DAY)*DAY-TZ,i=from(long,m0),base=i?long[i-1][2]:full?0:null,day=base===null?null:s.tot-base;
+  let pk=-1e9,pt=0,top=0,dd=0;for(const p of[...long,[T,G.px,s.tot]]){if(p[2]>pk){pk=p[2];pt=p[0]}if(p[2]>top)top=p[2];if(top-p[2]>dd)dd=top-p[2]}
+  put($('as'),[['Today',day===null?'—':sg(day,4),day===null?'':sg(day*inv,2)+'%, from 00:00',day],['All-time high',sg(pk,4),md(pt)+' '+hm(pt),pk],['Max drawdown',dd?'-'+fx(dd,4):'0','USDT, from peak to low',-dd],
+    ['Room to range edge',sg((G.c.hi/G.px-1)*100,1)+'% / '+sg((G.c.lo/G.px-1)*100,1)+'%',fx(G.c.hi,1)+' / '+fx(G.c.lo,1)]].map(([a,b,c,v])=>{const d=document.createElement('div'),t=document.createElement('dt'),e=document.createElement('dd'),n=document.createElement('small');t.textContent=a;e.textContent=b;e.className=v?cl(v):'';n.textContent=c;e.append(n);d.append(t,e);return d}));
+}
+setInterval(summary,1000);
 
 /* ---------- OKX market data ---------- */
 const REST='https://www.okx.com/api/v5/',ID='ETH-USDT-SWAP',WS=['wss://ws.okx.com:443/ws/v5/public','wss://ws.okx.com:8443/ws/v5/public'];
@@ -313,19 +379,19 @@ async function candles(bar,ms,from,to,prog){
   return[...m.values()].sort((a,b)=>a[0]-b[0]);
 }
 // replay candles for the time the page was closed; order inside a candle: up = low first, down = high first
-function eat(rows,ms){let end=G.t;for(const r of rows){const t=+r[0],[o,h,l,c]=[+r[1],+r[2],+r[3],+r[4]];if(t+ms<=G.t)continue;const p=c>=o?[o,l,h,c]:[o,h,l,c];p.forEach((v,i)=>tick(v,Math.max(G.t,t+ms*i/4),0));end=t+ms}return end}
+function eat(rows,ms,k){let end=G.t;for(const r of rows){const t=+r[0],[o,h,l,c]=[+r[1],+r[2],+r[3],+r[4]];if(t+ms<=G.t)continue;const p=c>=o?[o,l,h,c]:[o,h,l,c];p.forEach((v,i)=>G.missed(tick(v,Math.max(G.t,t+ms*i/4),0),k));end=t+ms}return end}
 async function catchUp(){
   let to=Math.floor((Date.now()+skew)/1000)*1000-1000,from=G.t;if(to-from<1500)return from;
-  const day=864e5,say=l=>p=>status('warn','Catching up: '+l+' '+Math.round(p*100)+'%');
-  if(to-from>day){const cut=Math.floor((to-day)/6e4)*6e4;eat(await candles('1m',6e4,from,cut,say('older 1m candles')),6e4);from=cut}
-  const end=eat(await candles('1s',1e3,from,to,say(hm(from)+' onward, 1s candles')),1e3);return end;
+  const day=8*36e5,say=l=>p=>status('warn','Catching up: '+l+' '+Math.round(p*100)+'%');
+  if(to-from>day){const cut=Math.floor((to-day)/6e4)*6e4;eat(await candles('1m',6e4,from,cut,say('older 1m candles')),6e4,MISS['1m']);from=cut}
+  const end=eat(await candles('1s',1e3,from,to,say(hm(from)+' onward, 1s candles')),1e3,MISS['1s']);return end;
 }
 async function prefill(){ // fills the chart only, never touches the engine
   const T=G.t;if(coarse.length&&T-coarse[0][0]>30*6e4)return;
   const g=new Grid(CFG,JSON.parse(JSON.stringify({...G.dump(),pend:[],per:{}})));
   try{const rs=await candles('1s',1e3,T-36e5,T,p=>status('warn','Loading the previous hour '+Math.round(p*100)+'%'));if(!rs.length)return;
     const seq=[];for(const r of rs){const o=+r[1],c=+r[4];for(const v of c>=o?[o,+r[3],+r[2],c]:[o,+r[2],+r[3],c])seq.push([+r[0]+seq.length%4*250,v])}
-    const b=back(g,seq);coarse=b.pts.concat(coarse);fine=b.pts.filter(p=>p[0]>=T-7*6e4).concat(fine);marks=b.marks.concat(marks)}catch(e){}
+    const b=back(g,seq);coarse=b.pts.concat(coarse);fine=b.pts.filter(p=>p[0]>=T-7*6e4).concat(fine);marks=(marks.length?b.marks.filter(m=>m.t<marks[0].t):b.marks).concat(marks)}catch(e){}
 }
 // find the starting level that ends at the current state, then subtract the cycles made in that period
 function back(g,seq){
@@ -336,12 +402,32 @@ function back(g,seq){
   for(const[t,v]of seq){marks.push(...q.feed(v,t));q.mark=v;if(t%1000===750||!pts.length)pts.push([t,v,q.stat(t).tot])}
   return{pts,marks,s0,end:q};
 }
+// Everything before the calibration: replay 1m candles from the first minute, then scale grid profit to match each screenshot
+let hist=0,histP=0,histAt=0,histN=0;
+async function history(){
+  if(hist||mode!=='live'||Date.now()<histAt)return;hist=1;const me=++histN;
+  try{
+    const rows=await candles('1m',6e4,CFG.start-6e4,SNAP.t,p=>histP=p);if(me!==histN)return;
+    if(rows.length<(SNAP.t-CFG.start)/6e4*.98)throw 0;
+    const g=new Grid(CFG,{e:0,cyc:0,gp:0,fund:0,resid:0,t:0,px:CFG.startPx}),raw=[];g.e=g.e0;
+    for(const q of rows){const t=+q[0],[o,h,l,c]=[+q[1],+q[2],+q[3],+q[4]];if(t+6e4<=CFG.start||t+6e4>SNAP.t)continue;
+      for(const v of t<CFG.start?[c]:c>=o?[o,l,h,c]:[o,h,l,c])g.feed(v,t+6e4);g.mark=c;raw.push([t+6e4,c,g.gp,g.stat(t+6e4).un])}
+    const at=t=>{let v=0;for(const p of raw){if(p[0]>t)break;v=p[2]}return v},S=ANCH.map(a=>at(a.t)),out=[[CFG.start,CFG.startPx,0]];
+    for(const[t,c,gp,un]of raw){let i=1;while(i<ANCH.length-1&&t>ANCH[i].t)i++;const A=ANCH[i-1],B=ANCH[i],f=(t-A.t)/(B.t-A.t);
+      out.push([t,c,A.gp+(gp-S[i-1])*(B.gp-A.gp)/(S[i]-S[i-1])+un+A.fund+(B.fund-A.fund)*f+SNAP.resid])}
+    long=out.concat(long.filter(p=>p[0]>out[out.length-1][0]));hist=2;saveLong();
+  }catch(e){if(me===histN){hist=0;histAt=Date.now()+2e4}}
+}
+// older than 2 days: one point per 5 minutes
+function thin(){const c=now()-2*DAY;let k=null;long=long.filter((p,i)=>{if(p[0]>c||!i)return 1;const b=Math.floor(p[0]/3e5);if(b===k)return 0;k=b;return 1})}
+function saveLong(){if(mode!=='live'||!long.length)return;thin();const a=[];for(const p of long)a.push(Math.round((p[0]-CFG.start)/1e3),Math.round(p[1]*100),Math.round(p[2]*1e4));try{localStorage.setItem(HKEY,JSON.stringify({v:SNAP.t,a}))}catch(e){}}
+function loadLong(){long=[];hist=0;try{const j=JSON.parse(localStorage.getItem(HKEY));if(j&&j.v===SNAP.t)for(let i=0;i<j.a.length;i+=3)long.push([j.a[i]*1e3+CFG.start,j.a[i+1]/100,j.a[i+2]/1e4])}catch(e){}if(long.length&&long[0][0]<=CFG.start+6e4)hist=2}
 async function funding(){
   if(!G.pend.length)return;const T=now();if(T-G.pend[0].T<2e4)return;
   try{const d=await api('public/funding-rate-history?instId='+ID+'&limit=100',2),m=new Map(d.map(r=>[+r.fundingTime,+(r.realizedRate||r.fundingRate)]));
     for(const p of[...G.pend])if(m.has(p.T))G.fund1(p.T,m.get(p.T));else if(T-p.T>36e5)G.pend=G.pend.filter(q=>q!==p);dirty=1;save()}catch(e){}
 }
-function save(){if(mode==='live')try{localStorage.setItem(KEY,JSON.stringify(G.dump()))}catch(e){}}
+function save(){if(mode==='live')try{localStorage.setItem(KEY,JSON.stringify({...G.dump(),mk:marks.filter(m=>m.t>now()-KEEPM).map(m=>[m.side==='buy'?1:0,m.lv,m.iv,m.t,+m.g.toFixed(6)])}))}catch(e){}}
 let ws,buf=null,wsN=0,seen=0,pollOn=0,gen=0,joining=0;
 function onTrade(r){const id=+r.tradeId,t=+r.ts;if(id<=seen||t<G.t-1500&&t<cutT)return;seen=id;if(t<cutT)return;lastTrade=Date.now();lag=Math.max(lag,Math.min(1600,now()-t+60));beatAt=performance.now();tick(+r.px,t,1)}
 let cutT=0;
@@ -360,40 +446,42 @@ function connect(){
 // fill the gap first, then append the buffered trades, so no price is missed
 async function join(me){
   try{await zz(1200);if(me!==gen)return;cutT=await catchUp();if(me!==gen)return;if(mode!=='live')await prefill();if(me!==gen)return;cutT=await catchUp();
-    mode='live';const b=buf||[];buf=null;b.forEach(onTrade);wsN=0;yHi=0;live();funding();save()}
+    mode='live';const b=buf||[];buf=null;b.forEach(onTrade);wsN=0;yHi=vHi=0;live();funding();history();save()}
   catch(e){status('warn','Catch-up failed, retrying');if(me===gen){gen++;setTimeout(connect,3000)}}
 }
 function live(){$('spd').hidden=true;status('live','Live OKX trades · simulated grid running')}
 let fails=0;
 function retry(me){wsN++;fails++;if(mode==='live')status('warn','Connection lost, reconnecting');if(fails>=3&&!pollOn)poll();setTimeout(()=>{if(me===gen)connect()},Math.min(15e3,1000*fails))}
 async function poll(){ // poll once a second when WebSocket is blocked
-  pollOn=1;try{if(mode!=='live'){cutT=await catchUp();await prefill();cutT=await catchUp();mode='live';yHi=0;$('spd').hidden=true}}catch(e){pollOn=0;return}
+  pollOn=1;try{if(mode!=='live'){cutT=await catchUp();await prefill();cutT=await catchUp();mode='live';yHi=vHi=0;$('spd').hidden=true}}catch(e){pollOn=0;return}
   while(pollOn){try{const[d,m]=await Promise.all([api('market/trades?instId='+ID+'&limit=500',1),api('public/mark-price?instType=SWAP&instId='+ID,1)]);if(!pollOn)break;d.reverse().forEach(onTrade);G.mark=+m[0].markPx;dirty=1;status('live','Live OKX trades (1s polling) · simulated grid running')}catch(e){status('warn','Price request failed, retrying')}await zz(1000)}
 }
 
 /* ---------- Demo: a random waveform shows the effect when OKX is unreachable ---------- */
 let demoPx=0,demoT=0;
 function demo(){
-  mode='demo';$('spd').hidden=false;G=new Grid(CFG,{...SNAP,per:{},pend:[],px:1569.44});fine=[];coarse=[];marks=[];pops=[];yHi=vHi=0;
-  demoPx=1569.44;simT=demoT=SNAP.t;simAt=performance.now();demoRun(4*6e4,0);status('warn','Demo waveform, not real prices: OKX is unreachable here');
+  mode='demo';$('spd').hidden=false;G=new Grid(CFG,{...SNAP,per:{},pend:[]});fine=[];coarse=[];long=[];marks=[];pops=[];yHi=vHi=r1=0;
+  demoPx=SNAP.px;simT=demoT=SNAP.t;simAt=performance.now();demoRun(4*6e4,0);status('warn','Demo waveform, not real prices: OKX is unreachable here');
 }
-function demoRun(ms,lv){const end=simT+ms;while(demoT+500<=end){demoT+=500;const g=Math.sqrt(-2*Math.log(1-Math.random()))*Math.cos(6.283*Math.random());demoPx+=g*.13+(1566-demoPx)*.0006;tick(Math.round(demoPx*100)/100,demoT,lv)}simT=end}
+function demoRun(ms,lv){const end=simT+ms;while(demoT+500<=end){demoT+=500;const g=Math.sqrt(-2*Math.log(1-Math.random()))*Math.cos(6.283*Math.random());demoPx+=g*.13+(1590-demoPx)*.0006;tick(Math.round(demoPx*100)/100,demoT,lv)}simT=end}
 function demoStep(){const n=performance.now(),d=Math.min(250,n-simAt);simAt=n;demoRun(d*speed,1);trim(simT)}
 
 /* ---------- Controls ---------- */
 function group(id,list,get,set){const el=$(id);el.replaceChildren(...list.map(([v,t])=>{const b=document.createElement('button');b.textContent=t;b.onclick=()=>{set(v);sync()};return b}));const sync=()=>[...el.children].forEach((b,i)=>b.setAttribute('aria-pressed',list[i][0]===get()));sync()}
-group('win',[[1,'1m'],[5,'5m'],[15,'15m'],[60,'1h']],()=>win,v=>{win=v;yHi=vHi=0});
+group('win',[[1,'1m'],[5,'5m'],[15,'15m'],[60,'1h'],[240,'4h'],[1440,'1D'],[10080,'1W'],[43200,'1M'],[1/0,'All']],()=>win,v=>{win=v;yHi=vHi=0});
 group('spd',[[1,'1×'],[20,'20×'],[60,'60×']],()=>speed,v=>speed=v);
 $('snd').onclick=()=>{sound^=1;$('snd').setAttribute('aria-pressed',!!sound);if(sound){ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()}};
 $('c1').onclick=e=>{ // click a block to replay that fill
-  const r=$('c1').getBoundingClientRect(),w=CV.c1.w,h=CV.c1.h,head=w-AX-Math.min(70,w*.12),T=now();let b=null,bd=26;
-  for(const m of marks){const d=Math.hypot(head-(T-m.t)/(win*6e4)*head-(e.clientX-r.left),h-(m.px-yLo)/(yHi-yLo)*h-(e.clientY-r.top));if(d<bd){bd=d;b=m}}if(b){pops=pops.filter(p=>p.x!==b);pop(b)}};
-$('rst').onclick=()=>{try{localStorage.removeItem(KEY)}catch(e){}if(mode==='demo')return demo();mode='boot';fine=[];coarse=[];marks=[];pops=[];pollOn=0;load(1);connect()};
-document.addEventListener('visibilitychange',()=>{if(document.hidden)return save();if(mode==='live'&&Date.now()-lastTrade>15e3){connect()}});
-addEventListener('pagehide',save);addEventListener('online',()=>mode==='live'&&connect());
-setInterval(()=>{if(G&&mode==='live'){trim(now());save();funding()}},5000);
-function load(fresh){let s=null;if(!fresh)try{s=JSON.parse(localStorage.getItem(KEY))}catch(e){}G=new Grid(CFG,s&&s.t>=SNAP.t&&Number.isInteger(s.e)?s:{...SNAP,per:{},pend:[],px:1569.44})}
+  if(win>240)return;const r=$('c1').getBoundingClientRect(),w=CV.c1.w,h=CV.c1.h,head=w-AX-Math.min(70,w*.12),T=now(),span=spanOf(win,T);let b=null,bd=26;
+  for(const m of marks){const d=Math.hypot(head-(T-m.t)/span*head-(e.clientX-r.left),h-(m.px-yLo)/(yHi-yLo)*h-(e.clientY-r.top));if(d<bd){bd=d;b=m}}if(b){pops=pops.filter(p=>p.x!==b);pop(b)}};
+$('c3').addEventListener('pointerdown',e=>scrub=e.offsetX);$('c3').addEventListener('pointermove',e=>scrub=e.offsetX);for(const n of['pointerleave','pointercancel','pointerup'])$('c3').addEventListener(n,e=>{if(n!=='pointerup'||e.pointerType!=='mouse')scrub=null});
+$('rst').onclick=()=>{try{localStorage.removeItem(KEY);localStorage.removeItem(HKEY)}catch(e){}if(mode==='demo')return demo();mode='boot';fine=[];coarse=[];marks=[];pops=[];pollOn=0;histN++;load(1);connect()};
+document.addEventListener('visibilitychange',()=>{if(document.hidden){save();saveLong();return}if(mode==='live'&&Date.now()-lastTrade>15e3){connect()}});
+addEventListener('pagehide',()=>{save();saveLong()});addEventListener('online',()=>mode==='live'&&connect());
+setInterval(()=>{if(G&&mode==='live'){trim(now());save();funding();history()}},5000);setInterval(saveLong,6e4);
+function load(fresh){let s=null;if(!fresh)try{s=JSON.parse(localStorage.getItem(KEY))}catch(e){}const mk=s&&s.mk;if(s)delete s.mk;loadLong();G=new Grid(CFG,s&&s.t>=SNAP.t&&Number.isInteger(s.e)?s:{...SNAP,per:{},pend:[]});if(mk&&G.t>SNAP.t)marks=mk.map(([b,lv,iv,t,g])=>({side:b?'buy':'sell',lv,iv,t,px:G.L[lv],amt:G.L[lv]*CFG.qty,g}));else if(G.t===SNAP.t&&long.length)long=long.filter(p=>p[0]<=SNAP.t)}
 async function boot(){
+  try{localStorage.removeItem('eth-grid-v1')}catch(e){}
   load();requestAnimationFrame(draw);status('warn','Connecting to OKX');
   try{const a=Date.now(),d=await api('public/time',2);skew=+d[0].ts-(a+Date.now())/2;connect()}catch(e){demo()}
 }
